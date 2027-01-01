@@ -1,0 +1,72 @@
+name: GDrive Klient 1.0.0
+on:
+  push:
+    branches: [main]
+    paths: ['packaging/release.json']
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install requests
+          python -m unittest discover -s tests -v
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz | tar xz -C "$RUNNER_TEMP" nfpm
+          PATH="$RUNNER_TEMP:$PATH" bash packaging/desktop.sh
+          mkdir -p windows/runtime
+          curl -fsSL https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip -o python.zip
+          unzip -q python.zip -d windows/runtime
+          pip install --only-binary=:all: --platform win_amd64 --python-version 312 'PyQt6==6.8.1' 'PyQt6-Qt6==6.8.2' requests --target windows/runtime --no-compile
+          printf 'python312.zip\n.\n../src\nimport site\n' >windows/runtime/python312._pth
+          mkdir windows/src
+          cp src/*.py windows/src/
+          cp LICENSE README.md packaging/diagnostika.cmd windows/
+          GOOS=windows GOARCH=amd64 go build -ldflags '-s -w -H windowsgui' -o windows/GDrive-Klient.exe packaging/launcher.go
+          (cd windows && zip -qr ../dist/GDrive-Klient-1.0.0-Windows-x64.zip .)
+      - name: Zkontrolovat podepsané APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import json,hashlib,subprocess,pathlib
+          meta=json.load(open('packaging/release.json'))
+          apk=pathlib.Path('dist/GDrive-Klient-1.0.0.apk')
+          with apk.open('wb') as f:
+              for sha in meta['blobs']:
+                  subprocess.run(['gh','api','repos/krovak1/gdrive/git/blobs/'+sha,'-H','Accept: application/vnd.github.raw+json'],stdout=f,check=True)
+          assert hashlib.sha256(apk.read_bytes()).hexdigest()==meta['sha256']
+          PYTHON
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs dist/*.apk
+          "$tools/aapt" dump badging dist/*.apk > badging.txt
+          grep -F "package: name='cz.marek.gdriveklient' versionCode='2' versionName='1.0.0'" badging.txt
+          (cd dist && sha256sum *.zip *.apk *.deb *.rpm >SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: dist/
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.0.0 dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title 'GDrive Klient 1.0.0' --notes-file release-notes.md
