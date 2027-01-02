@@ -131,7 +131,7 @@ private fun MainPane(act: MainActivity) {
         } else {
             val w = LocalConfiguration.current.screenWidthDp
             val small = Modifier.size(if (w < 400) 42.dp else 46.dp)
-            Image(painterResource(R.drawable.ic_fg), null, Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(Brush.linearGradient(listOf(Color(BRAND), if (BuildConfig.CLOUD == "pc") Color(0xFFD9680F) else Color(0xFF2459C2)))).scale(1.35f))
+            Image(painterResource(R.drawable.ic_fg), null, Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(Brush.linearGradient(listOf(Color(BRAND), if (BuildConfig.CLOUD == "pc") Color(0xFFD9680F) else Color(0xFF05804B)))).scale(1.35f))
             Text(if (w < 340) "" else stringResource(R.string.app_name), fontWeight = FontWeight.Bold, fontSize = if (w < 400) 16.sp else 19.sp, softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 10.dp))
             IconButton(onClick = { Nav.search = true }, small) { Icon(Icons.Default.Search, "Hledat", tint = Dim) }
             if (Nav.tab == "files") SortButton(small)
@@ -337,7 +337,7 @@ private fun SearchResults() {
 @Composable
 private fun LoginScreen(act: MainActivity, done: () -> Unit) = Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
     val t = Cloud.now.title
-    Image(painterResource(R.drawable.ic_fg), null, Modifier.size(108.dp).clip(RoundedCornerShape(28.dp)).background(Brush.linearGradient(listOf(Color(BRAND), if (BuildConfig.CLOUD == "pc") Color(0xFFD9680F) else Color(0xFF2459C2)))).scale(1.35f))
+    Image(painterResource(R.drawable.ic_fg), null, Modifier.size(108.dp).clip(RoundedCornerShape(28.dp)).background(Brush.linearGradient(listOf(Color(BRAND), if (BuildConfig.CLOUD == "pc") Color(0xFFD9680F) else Color(0xFF05804B)))).scale(1.35f))
     Text(stringResource(R.string.app_name), fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
     Text(if (Sync.expired) "Přihlášení vypršelo. Přihlaste se prosím znovu, soubory a nastavení zůstaly." else "Soubory, fotky a záloha telefonu v jednom.", color = Dim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, bottom = 22.dp))
     if (!Sync.expired) Card(Modifier.widthIn(max = 460.dp)) {
@@ -359,21 +359,30 @@ private fun LoginScreen(act: MainActivity, done: () -> Unit) = Column(Modifier.f
     val prompt = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
     ) { r ->
-        busy = false
         if (r.resultCode == android.app.Activity.RESULT_OK && r.data != null) {
+            busy = true
             try { accept(auth.getAuthorizationResultFromIntent(r.data!!)) }
-            catch (e: Exception) { Msg.error(e) }
+            catch (e: Exception) { busy = false; Msg.error(e) }
+        } else {
+            busy = false
+            Msg.show("Přihlášení Google nebylo dokončeno. Zkuste účet vybrat znovu.")
         }
     }
     Button(onClick = {
         busy = true
-        auth.authorize(Drive.authRequest()).addOnSuccessListener { result ->
+        val task = try { auth.authorize(Drive.authRequest()) } catch (e: Exception) {
+            busy = false
+            Msg.error(e)
+            return@Button
+        }
+        task.addOnSuccessListener { result ->
             try {
                 val pi = result.pendingIntent
                 if (pi == null) accept(result)
                 else prompt.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
             } catch (e: Exception) { busy = false; Msg.error(e) }
-        }.addOnFailureListener { busy = false; Msg.error(it) }
+        }.addOnCanceledListener { busy = false; Msg.show("Přihlášení Google bylo zrušeno.") }
+            .addOnFailureListener { busy = false; Msg.error(it) }
     }, enabled = !busy, modifier = Modifier.padding(top = 24.dp).height(50.dp)) {
         Text(if (busy) "Připojuji…" else "Přihlásit se přes Google", fontSize = 16.sp)
     }

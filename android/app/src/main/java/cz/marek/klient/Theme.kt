@@ -27,7 +27,7 @@ class Pal(
 
 private val pc = BuildConfig.CLOUD == "pc"
 /** Barva značky pro ikony, oznámení a widgety. */
-val BRAND: Long = if (pc) 0xFFFF8A2B else 0xFF4C8DFF
+val BRAND: Long = if (pc) 0xFFFF8A2B else 0xFF20C977
 
 private fun c(h: Long) = Color(0xFF000000 or h)
 

@@ -40,7 +40,14 @@ object Drive : Cloud("gd","Disk Google") {
         if(!logged()) throw CloudError("Chybí účet Google.",401)
         if(access.isEmpty() || System.currentTimeMillis()>=until) {
             val r=try { Tasks.await(Identity.getAuthorizationClient(App.ctx).authorize(authRequest()),45,TimeUnit.SECONDS) }
-                catch(e:Exception){throw CloudError("Nelze obnovit přihlášení Google. Zkontrolujte připojení a účet.",401)}
+                catch(e:InterruptedException){Thread.currentThread().interrupt();throw IOException("Obnovení přerušeno.",e)}
+                catch(e:java.util.concurrent.TimeoutException){throw IOException("Vypršel čas připojení.",e)}
+                catch(e:java.util.concurrent.ExecutionException){
+                    val status=(e.cause as? com.google.android.gms.common.api.ApiException)?.statusCode
+                    if(status==com.google.android.gms.common.api.CommonStatusCodes.NETWORK_ERROR)
+                        throw IOException("Google není dostupný.",e)
+                    throw CloudError("Nelze obnovit přihlášení Google. Zkontrolujte účet.",401)
+                }
             access=r.accessToken?:throw CloudError("Potvrďte přístup k Disku.",401)
             until=System.currentTimeMillis()+3000000
         }
