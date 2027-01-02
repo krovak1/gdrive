@@ -53,11 +53,12 @@ def tray_icon(state):
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     cloud = QPainterPath()
+    cloud.setFillRule(Qt.FillRule.WindingFill)
     cloud.addEllipse(4, 24, 28, 28)
     cloud.addEllipse(18, 10, 32, 32)
     cloud.addEllipse(34, 22, 26, 28)
     cloud.addRoundedRect(16, 30, 34, 22, 11, 11)
-    p.fillPath(cloud, QColor("#ff8a2b" if pc else "#2b88d8"))
+    p.fillPath(cloud, QColor("#ff8a2b" if pc else "#11b876"))
     p.setBrush(QColor(colors.get(state, "#8b94a5")))
     p.setPen(QPen(QColor("#11151b"), 3))
     p.drawEllipse(36, 36, 26, 26)
@@ -261,6 +262,8 @@ class Ctl(QObject):
         if s != self.state:
             self.state = s
             self.state_changed.emit(s)
+            if s == "noauth" and not self.auth.logged_in():
+                self.auth_changed.emit()
 
     def _plan(self, pl):
         self.plan = pl
@@ -431,12 +434,18 @@ class Ctl(QObject):
             if ok:
                 self.auth_changed.emit()
                 self.worker.wake()
-            cb(ok, msg)
+            cb(ok, "Nepodařilo se otevřít výchozí prohlížeč. Zkontroluj nastavení systému." if thread.browser_failed else msg)
         if cid:
             self.cfg["client_id"] = cid
         # výchozí i vlastní ID: systémový prohlížeč + lokální přijímač kódu (http://localhost)
         self.login_thread = P.LoginThread(self.auth)
-        self.login_thread.url.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
+        thread = self.login_thread
+        thread.browser_failed = False
+        def launch(url):
+            if not QDesktopServices.openUrl(QUrl.fromEncoded(url.encode("ascii"))):
+                thread.browser_failed = True
+                thread.cancel.set()
+        thread.url.connect(launch)
         self.login_thread.result.connect(finished)
         self.login_thread.start()
 

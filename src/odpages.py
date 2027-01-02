@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCom
 
 import odwidgets as W
 from odbrand import BRAND  # noqa: E402
-from odcore import CONF_DIR, SCHEMA, build_merged, diff_segments, read_text
+from odcore import AuthError, CONF_DIR, SCHEMA, build_merged, diff_segments, read_text
 from odwidgets import (BarChart, C, Card, Donut, Dot, IconLabel, RoundIcon, StatusRing, Toggle, hline, icon,
                        kind_style, label)
 
@@ -1725,7 +1725,7 @@ class SettingsPage(Page):
             self.ctl.worker.wake()
 
     def change_dir(self):
-        d = QFileDialog.getExistingDirectory(self, _p("Vyber složku pro OneDrive"), str(self.ctl.cfg.root))
+        d = QFileDialog.getExistingDirectory(self, _p("Vyber složku pro Disk Google"), str(self.ctl.cfg.root))
         if not d or Path(d) == self.ctl.cfg.root:
             return
         if QMessageBox.question(self, APP, f"Soubory se budou synchronizovat do:\n{d}\n\nSpustí se nová kontrola. Pokračovat?") \
@@ -1824,32 +1824,27 @@ class LoginPage(Page):
         outer.addStretch(2)
 
     def change_folder(self):
-        d = QFileDialog.getExistingDirectory(self, _p("Vyber složku pro OneDrive"), str(self.ctl.cfg.root))
+        d = QFileDialog.getExistingDirectory(self, _p("Vyber složku pro Disk Google"), str(self.ctl.cfg.root))
         if d:
             self.ctl.cfg["sync_dir"] = d
             self.folder.setText(f"Složka: {d}")
 
     def choose_json(self):
-        import json, os
         file, _ = QFileDialog.getOpenFileName(self, "Desktop app – přístup k Disku Google", "", "OAuth (*.json)")
         if not file:
             return
         try:
-            v = json.loads(Path(file).read_text(encoding="utf-8-sig"))["installed"]
-            if not v["client_id"].endswith(".apps.googleusercontent.com"):
-                raise ValueError()
-            dst = self.ctl.cfg.dir / "client_secret.json"
-            tmp = dst.with_suffix(".tmp")
-            with os.fdopen(os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600),"w") as f:
-                json.dump({"installed":v},f)
-            tmp.replace(dst)
+            self.ctl.auth.import_registration(file)
             self.msg.setText("Registrace načtena. Nyní se přihlas.")
-        except Exception:
-            self.msg.setText("Zvol JSON klienta typu Desktop app z Google Cloud.")
+        except AuthError as e:
+            self.msg.setText(str(e))
+        except OSError:
+            self.msg.setText("Registraci nelze uložit do profilu.")
 
     def login(self):
         self.msg.setText("")
         self.btn.setEnabled(False)
+        self.adv_btn.setEnabled(False)
         self.ctl.login("", self.parent_window(), self.done)
 
     def parent_window(self):
@@ -1857,6 +1852,7 @@ class LoginPage(Page):
 
     def done(self, ok, text):
         self.btn.setEnabled(True)
+        self.adv_btn.setEnabled(True)
         self.msg.setText("" if ok else text)
 
 

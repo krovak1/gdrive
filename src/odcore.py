@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -197,6 +198,9 @@ def _form_post(url, data, timeout=30):
         except ValueError:
             err = {}
         code = err.get("error", "")
+        if code == "invalid_client" or "client_secret" in str(err.get("error_description", "")).lower():
+            raise AuthError("Google vyžaduje platnou registraci aplikace. V Pokročilé vyber "
+                            "credentials.json pro GDrive typu Desktop app.", reauth=True) from None
         raise AuthError(err.get("error_description") or code or f"HTTP {e.code}",
                         reauth=code in ("invalid_grant", "interaction_required")) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
@@ -211,10 +215,13 @@ PAGE = ("<!doctype html><meta charset=utf-8><title>GDrive Klient</title>"
 class _Callback(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
+        if q.get("state") != self.server.state or urllib.parse.urlsplit(self.path).path != "/":
+            self.send_error(400, "Invalid OAuth callback")
+            return
         if "code" in q or "error" in q:
             self.server.result = q
             self.server.done.set()
-            body = PAGE.format(h="Přihlášení dokončeno", p="Toto okno můžeš zavřít.") if "code" in q else \
+            body = PAGE.format(h="Odpověď přijata", p="Toto okno můžeš zavřít. Výsledek přihlášení uvidíš v GDrive Klientu.") if "code" in q else \
                 PAGE.format(h="Přihlášení selhalo", p="Přístup nebyl udělen.")
             code = 200
         else:
@@ -222,6 +229,7 @@ class _Callback(http.server.BaseHTTPRequestHandler):
         data = body.encode()
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -260,16 +268,47 @@ class Auth:
             json.dump(self.tok, f)
         tmp.replace(self.file)
 
+    @staticmethod
+    def read_registration(path):
+        try:
+            value = json.loads(Path(path).read_text(encoding="utf-8-sig"))["installed"]
+            cid, secret = value["client_id"], value["client_secret"]
+            if not isinstance(cid, str) or not cid.endswith(".apps.googleusercontent.com"):
+                raise ValueError()
+            if not isinstance(secret, str) or not secret.strip():
+                raise ValueError()
+            if "redirect_uris" in value and not any(
+                urllib.parse.urlsplit(u).hostname in ("localhost", "127.0.0.1", "::1")
+                for u in value["redirect_uris"] if isinstance(u, str)
+            ):
+                raise ValueError()
+            return {"client_id": cid, "client_secret": secret}
+        except (OSError, KeyError, ValueError, TypeError):
+            raise AuthError("Vyber platný JSON typu Desktop app s ID a tajným údajem klienta.") from None
+
+    def import_registration(self, path):
+        creds = self.read_registration(path)
+        dst = self.cfg.dir / "client_secret.json"
+        fd, name = tempfile.mkstemp(dir=self.cfg.dir)
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "w") as out:
+                json.dump({"installed": creds}, out)
+            tmp.replace(dst)
+        finally:
+            tmp.unlink(missing_ok=True)
+
     def credentials(self):
         path = self.cfg.dir / "client_secret.json"
         if path.is_file():
-            try:
-                value = json.loads(path.read_text(encoding="utf-8-sig"))["installed"]
-                if not value["client_id"].endswith(".apps.googleusercontent.com"):
-                    raise ValueError()
-                return {k:value[k] for k in ("client_id","client_secret") if value.get(k)}
-            except (KeyError,ValueError,TypeError):
-                raise AuthError("Vyber JSON typu Desktop app z Google Cloud.")
+            return self.read_registration(path)
+        # Optional desktop registration provisioned separately from public sources.
+        default = self.cfg.dir / "gdrive-desktop.json"
+        if default.is_file():
+            credentials = self.read_registration(default)
+            if credentials["client_id"] != DEFAULT_CLIENT_ID:
+                raise AuthError("Výchozí registrace nepatří GDrive Klientu.")
+            return credentials
         return {"client_id": DEFAULT_CLIENT_ID}
 
     def _cid(self):
@@ -277,11 +316,13 @@ class Auth:
 
     def login(self, open_url, timeout=300, cancel=None):
         """Authorization Code + PKCE, přesměrování na http://localhost:<port> (kód zachytí lokální server)."""
-        cid = self._cid()
+        credentials = self.credentials()
+        cid = credentials["client_id"]
         verifier = _b64u(secrets.token_bytes(48))
         challenge = _b64u(hashlib.sha256(verifier.encode()).digest())
         state = _b64u(secrets.token_bytes(12))
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Callback)
+        srv.state = state
         srv.done, srv.result = threading.Event(), None
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         redirect = f"http://127.0.0.1:{srv.server_address[1]}/"
@@ -302,10 +343,12 @@ class Auth:
         if r.get("state") != state:
             raise AuthError("Neplatná odpověď přihlášení (state)")
         if "error" in r:
+            if r["error"] == "access_denied":
+                raise AuthError("Google přístup nepovolil. Ověř souhlas a zda je účet mezi testery projektu GDrive.")
             raise AuthError(r.get("error_description") or r["error"])
         with self.lock:
             result = _form_post("https://oauth2.googleapis.com/token", {
-                **self.credentials(), "grant_type": "authorization_code", "code": r["code"],
+                **credentials, "grant_type": "authorization_code", "code": r["code"],
                 "redirect_uri": redirect, "code_verifier": verifier})
             if not result.get("refresh_token"):
                 raise AuthError("Google neudělil přístup na pozadí. Přihlas se znovu.")
@@ -318,8 +361,11 @@ class Auth:
             rt = self.tok.get("refresh_token")
             if not rt:
                 raise AuthError("Nepřihlášeno", reauth=True)
+            credentials = self.credentials()
+            if self.tok.get("client_id", credentials["client_id"]) != credentials["client_id"]:
+                raise AuthError("Registrace se změnila. Přihlas se znovu.", reauth=True)
             self._store(_form_post("https://oauth2.googleapis.com/token", {
-                **self.credentials(), "grant_type": "refresh_token",
+                **credentials, "grant_type": "refresh_token",
                 "refresh_token": rt}))
             return self.tok["access_token"]
 
