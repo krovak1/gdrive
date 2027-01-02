@@ -1,11 +1,15 @@
-Český klient Disku Google pro Android, Linux a Windows.
+## GDrive Klient 1.0.1
 
-* Android 8 a novější se službami Google Play – podepsané APK, správa souborů, galerie, offline kopie, zálohování médií a sdílení.
-* Fedora – balíček RPM. Debian a Ubuntu – balíček DEB.
-* Windows x64 – rozbalte celý ZIP a spusťte GDrive-Klient.exe.
+- **Linux a Windows** – přihlášení přes webový prohlížeč s PKCE. Po návratu z Googlu aplikace ověří odpověď a zobrazí výsledek. Pokud Google vyžaduje údaje desktopového klienta, nabídne import registrace a zopakuje přihlášení. Registrace se používá také pro obnovování přístupu.
+- **Android** – přihlášení přes služby Google Play. Opravené zpracování zrušeného výběru účtu a síťových potíží při obnovování přístupu. Aktualizace je podepsaná stejným certifikátem jako 1.0.0.
+- **Zelená ikona** na Androidu i počítači.
 
-**Přihlášení Google může být omezené.** Ověření rozsahu pro celý Disk není potvrzené. Přenosy se skutečným účtem zatím nebyly ověřeny. Desktop používá OAuth s PKCE. Pokud služba vyžaduje doplňující údaj klienta, použijte vlastní registraci typu Desktop app v nabídce Pokročilé.
+### Instalace
+Fedora používá RPM, Debian a Ubuntu DEB. Ve Windows x64 rozbal celý ZIP a spusť GDrive-Klient.exe. Před aktualizací ukonči starou verzi v systémové liště. Pro Android 8 a novější použij APK. Soubor SHA256SUMS obsahuje kontrolní součty.
 
-Na počítači začněte s prázdnou složkou a testovacím účtem. Synchronizace přenáší změny oběma směry včetně smazání. Nativní dokumenty Google a týmové disky se nesynchronizují. Uchovávejte samostatnou zálohu.
+### Přístup k Disku Google
+Veřejné balíčky neobsahují soukromý JSON. Pokud ho Google vyžádá, zvol vlastní registraci typu Desktop app s povoleným Google Drive API. Dostupnost účtu závisí na stavu ověření a seznamu testerů projektu Google. Výsledek přihlášení zkontroluj v aplikaci.
 
-[Podrobnosti](https://krovak1.github.io/gdrive/) · [Ochrana osobních údajů](https://krovak1.github.io/gdrive/privacy/)
+Synchronizace na PC přenáší změny včetně smazání oběma směry. Při prvním spuštění použij prázdnou složku a měj samostatnou zálohu.
+
+[Web](https://krovak1.github.io/gdrive/) · [Ochrana osobních údajů](https://krovak1.github.io/gdrive/privacy/)

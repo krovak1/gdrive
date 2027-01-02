@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCom
 
 import odwidgets as W
 from odbrand import BRAND  # noqa: E402
-from odcore import AuthError, CONF_DIR, SCHEMA, build_merged, diff_segments, read_text
+from odcore import AuthError, RegistrationRequired, CONF_DIR, SCHEMA, build_merged, diff_segments, read_text
 from odwidgets import (BarChart, C, Card, Donut, Dot, IconLabel, RoundIcon, StatusRing, Toggle, hline, icon,
                        kind_style, label)
 
@@ -32,7 +32,7 @@ PNAME = BRAND["service"]                # OneDrive | pCloud
 
 def _p(text):
     return text.replace("OneDrive", PNAME)
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -151,6 +151,7 @@ class LoginThread(QThread):
     def __init__(self, auth):
         super().__init__()
         self.auth, self.cancel = auth, threading.Event()
+        self.registration_required = False
 
     def run(self):
         try:
@@ -159,6 +160,9 @@ class LoginThread(QThread):
             else:
                 self.auth.login(lambda u: self.url.emit(u), cancel=self.cancel)
             self.result.emit(True, "")
+        except RegistrationRequired as e:
+            self.registration_required = True
+            self.result.emit(False, str(e))
         except Exception as e:  # noqa: BLE001
             self.result.emit(False, str(e) or type(e).__name__)
 
@@ -1836,6 +1840,7 @@ class LoginPage(Page):
         try:
             self.ctl.auth.import_registration(file)
             self.msg.setText("Registrace načtena. Nyní se přihlas.")
+            return True
         except AuthError as e:
             self.msg.setText(str(e))
         except OSError:
@@ -1854,6 +1859,16 @@ class LoginPage(Page):
         self.btn.setEnabled(True)
         self.adv_btn.setEnabled(True)
         self.msg.setText("" if ok else text)
+        if not ok and self.ctl.login_thread.registration_required:
+            self.adv_btn.setFocus()
+            answer = QMessageBox.question(
+                self, "Registrace Google",
+                "Google vyžaduje soubor registrace pro počítač. Vybrat nyní JSON typu Desktop app "
+                "pro Disk Google a zopakovat přihlášení v prohlížeči?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer == QMessageBox.StandardButton.Yes and self.choose_json():
+                QTimer.singleShot(0, self.login)
 
 
 # ---------------------------------------------------------------- hlavní okno

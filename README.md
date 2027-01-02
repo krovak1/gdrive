@@ -1,4 +1,4 @@
-# GDrive Klient 1.0.0
+# GDrive Klient 1.0.1
 
 Nezávislý klient Marka Chromého pro Disk Google, odvozený z OneDrive Klienta 4.1.6 a mobilní verze 1.0.3. Vyžaduje souhlas s přístupem k souborům. Ověření Google není potvrzené. Pro první pokus použij testovací účet bez důležitých souborů.
 
@@ -8,7 +8,7 @@ Linux používá Python 3, PyQt6 a requests. Spuštění ze zdrojů příkazem `
 
 Před přihlášením zvol novou prázdnou složku. Po přihlášení se spustí obousměrná synchronizace obsahu Můj disk. Zkontroluj volné místo. Změny a mazání se přenášejí oběma směry. Obnovu smazaných souborů hledej v koši. Synchronizace nenahrazuje nezávislou zálohu. Klient synchronizuje běžné soubory a složky. Nativní dokumenty Google, zástupci a týmové disky se nesynchronizují. Duplicitní nebo neplatné názvy mohou synchronizaci pozastavit. Složky obsahující cloudové dokumenty nemaž z počítače. Integrace s Průzkumníkem a Dolphinem není součástí balíčku.
 
-Přihlášení probíhá v systémovém prohlížeči s PKCE a náhodným portem na 127.0.0.1. Balíčky obsahují veřejné ID aplikace. Pokud Google při výměně kódu vyžádá client_secret, lze v Pokročilé vybrat vlastní JSON typu Desktop app. Soubor zůstává v profilu. Nikomu neposílej svůj token ani soubor s hesly.
+Přihlášení probíhá v systémovém prohlížeči s PKCE a náhodným portem na 127.0.0.1. Balíčky obsahují veřejné ID aplikace. Pokud Google při výměně kódu vyžádá client_secret, aplikace nabídne import JSON typu Desktop app z Google Cloud a zopakuje webové přihlášení. Pro vlastní registraci povol v projektu Google Drive API a přístup testovacího účtu. Volbu najdeš také v Pokročilé. Předem připravenou registraci výchozího projektu lze uložit do profilu jako gdrive-desktop.json. Ruční import má přednost. Soubor zůstává v profilu. Nikomu neposílej svůj token ani soubor s hesly.
 
 ## Android
 

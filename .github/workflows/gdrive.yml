@@ -1,4 +1,4 @@
-name: GDrive Klient 1.0.0
+name: GDrive Klient 1.0.1
 on:
   push:
     branches: [main]
@@ -28,8 +28,10 @@ jobs:
           mkdir windows/src
           cp src/*.py windows/src/
           cp LICENSE README.md packaging/diagnostika.cmd windows/
-          GOOS=windows GOARCH=amd64 go build -ldflags '-s -w -H windowsgui' -o windows/GDrive-Klient.exe packaging/launcher.go
-          (cd windows && zip -qr ../dist/GDrive-Klient-1.0.0-Windows-x64.zip .)
+          go install github.com/akavel/rsrc@v0.10.2
+          "$(go env GOPATH)/bin/rsrc" -arch amd64 -ico assets/gdrive-klient.ico -o packaging/icon_windows_amd64.syso
+          GO111MODULE=off GOOS=windows GOARCH=amd64 go build -ldflags '-s -w -H windowsgui' -o windows/GDrive-Klient.exe ./packaging
+          (cd windows && zip -qr ../dist/GDrive-Klient-1.0.1-Windows-x64.zip .)
       - name: Zkontrolovat podepsané APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,16 +40,17 @@ jobs:
           python3 - <<'PYTHON'
           import json,hashlib,subprocess,pathlib
           meta=json.load(open('packaging/release.json'))
-          apk=pathlib.Path('dist/GDrive-Klient-1.0.0.apk')
+          apk=pathlib.Path('dist/GDrive-Klient-1.0.1.apk')
           with apk.open('wb') as f:
               for sha in meta['blobs']:
                   subprocess.run(['gh','api','repos/krovak1/gdrive/git/blobs/'+sha,'-H','Accept: application/vnd.github.raw+json'],stdout=f,check=True)
           assert hashlib.sha256(apk.read_bytes()).hexdigest()==meta['sha256']
           PYTHON
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/apksigner" verify --print-certs dist/*.apk
+          "$tools/apksigner" verify --print-certs dist/*.apk | tee cert.txt
+          grep -F 'certificate SHA-256 digest: f7d596eee77657d3be4a611753c1d6f3adc951750224571b11169ef70ad4c71f' cert.txt
           "$tools/aapt" dump badging dist/*.apk > badging.txt
-          grep -F "package: name='cz.marek.gdriveklient' versionCode='2' versionName='1.0.0'" badging.txt
+          grep -F "package: name='cz.marek.gdriveklient' versionCode='3' versionName='1.0.1'" badging.txt
           (cd dist && sha256sum *.zip *.apk *.deb *.rpm >SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
@@ -69,4 +72,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.0.0 dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title 'GDrive Klient 1.0.0' --notes-file release-notes.md
+          gh release create v1.0.1 dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title 'GDrive Klient 1.0.1' --notes-file release-notes.md

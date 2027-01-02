@@ -64,7 +64,7 @@ class LoginTest(unittest.TestCase):
         error = urllib.error.HTTPError("https://oauth2.googleapis.com/token", 400, "", {},
             io.BytesIO(b'{"error":"invalid_request","error_description":"client_secret is missing."}'))
         with patch("urllib.request.urlopen", side_effect=error):
-            with self.assertRaisesRegex(core.AuthError, "Pokročilé"):
+            with self.assertRaisesRegex(core.RegistrationRequired, "Pokročilé"):
                 self.auth.login(self.browser, timeout=4)
         self.assertFalse(self.auth.logged_in())
         self.assertFalse(self.auth.file.exists())
@@ -77,3 +77,18 @@ class LoginTest(unittest.TestCase):
             self.assertNotIn("client_secret", self.params)
             self.assertEqual(self.params["client_id"], [core.DEFAULT_CLIENT_ID])
             self.assertEqual(post.call_args.args[1]["client_secret"], "sample-only")
+
+    def test_import_takes_precedence_over_default(self):
+        self.file.rename(self.cfg.dir / "gdrive-desktop.json")
+        custom = dict(self.registration, client_id="custom.apps.googleusercontent.com")
+        self.file.write_text(json.dumps({"installed": custom}))
+        self.auth.import_registration(self.file)
+        self.assertEqual(self.auth.credentials()["client_id"], custom["client_id"])
+
+    def test_refresh_never_uses_another_registration(self):
+        self.auth._store(dict(access_token="expired", expires_in=0, refresh_token="rt"),
+                         cid="other.apps.googleusercontent.com")
+        with patch("odcore._form_post") as post:
+            with self.assertRaises(core.AuthError):
+                self.auth.access_token()
+            post.assert_not_called()

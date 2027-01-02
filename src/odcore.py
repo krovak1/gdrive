@@ -82,6 +82,10 @@ class AuthError(Exception):
         self.reauth = reauth
 
 
+class RegistrationRequired(AuthError):
+    """Google requires a desktop registration for token exchange."""
+
+
 class NetError(Exception):
     pass
 
@@ -199,7 +203,7 @@ def _form_post(url, data, timeout=30):
             err = {}
         code = err.get("error", "")
         if code == "invalid_client" or "client_secret" in str(err.get("error_description", "")).lower():
-            raise AuthError("Google vyžaduje platnou registraci aplikace. V Pokročilé vyber "
+            raise RegistrationRequired("Google vyžaduje platnou registraci aplikace. V Pokročilé vyber "
                             "credentials.json pro GDrive typu Desktop app.", reauth=True) from None
         raise AuthError(err.get("error_description") or code or f"HTTP {e.code}",
                         reauth=code in ("invalid_grant", "interaction_required")) from None
