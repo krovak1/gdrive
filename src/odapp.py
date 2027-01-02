@@ -173,13 +173,17 @@ class Worker(QThread):
                 if e.reauth:
                     self.auth.logout()
                 self.state.emit("noauth" if e.reauth else "error")
+            except GraphError as e:
+                core_log.error("Disk Google: %s", e)
+                self.alert.emit(f"Disk Google: {e}")
+                self.state.emit("error")
             except NetError as e:
                 if not offline_told:
                     core_log.warning("Bez připojení: %s", e)
                     offline_told = True
                 self.state.emit("offline")
             except Exception as e:  # noqa: BLE001
-                core_log.exception("Neočekávaná chyba synchronizace")
+                core_log.exception("Neočekávaná chyba synchronizace (%s): %s", type(e).__name__, e)
                 self.alert.emit(f"{type(e).__name__}: {e}")
                 self.state.emit("error")
             wait = max(15, int(self.cfg["interval"]))

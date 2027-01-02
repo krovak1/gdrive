@@ -83,3 +83,53 @@ class Tests(unittest.TestCase):
     def test_hidden_child_blocks_delete(self):
         self.g.files=Mock(return_value=[row(mime="application/vnd.google-apps.document")])
         with self.assertRaises(core.GraphError):self.g.verify_folder("r",set())
+
+    def test_selective_invalid_names(self):
+        self.cfg["exclude"] = ["Archiv"]
+        sample = 'vypracuj mi rozbor díla "Malý Princ" k maturitě n...'
+        entries = [row("Archiv","x",mime=FOLDER),row("../unsafe","child","x"),
+                   row(sample,"doc",mime="application/vnd.google-apps.document"),
+                   row(sample,"other"),row("Zvoleno","folder",mime=FOLDER),
+                   row("ok.txt","ok","folder")]
+        self.assertEqual([e["id"] for e in self.g.snapshot_items(entries)], ["folder","ok"])
+        self.assertEqual(self.g.skipped_names, [sample])
+        self.assertEqual(self.g.skipped_ids, {"x","child","doc","other"})
+
+    def test_old_local_copy_and_skipped_tree_survive_restart(self):
+        e=core.Engine(self.cfg,self.g.auth,graph=self.g)
+        self.addCleanup(e.db.close)
+        self.g.api=Mock(return_value={"startPageToken":"a"})
+        self.g.files=Mock(return_value=[row("Obrázky","dir",mime=FOLDER),row(parent="dir")])
+        self.g.download=Mock(side_effect=lambda i,p,*a:Path(p).write_bytes(b"abc"))
+        self.g.upload=Mock()
+        self.g.delete=Mock()
+        self.assertEqual(e.sync_once()["down"],1)
+        self.g.files.return_value=[row('Název "nový"',"dir",mime=FOLDER),row(parent="dir"),row("ok","new")]
+        self.assertEqual(e.sync_once()["down"],1)
+        local=self.cfg.root/"Obrázky"/"fotka.jpg"
+        self.assertEqual(local.read_bytes(),b"abc")
+        self.assertEqual((self.cfg.root/"ok").read_bytes(),b"abc")
+        self.g.api.return_value={"newStartPageToken":"b"}
+        other=core.Engine(self.cfg,self.g.auth,graph=self.g)
+        self.addCleanup(other.db.close)
+        local.unlink()
+        self.assertEqual(other.sync_once()["deleted"],0)
+        self.g.delete.assert_not_called()
+        self.g.upload.assert_not_called()
+
+    def test_other_disk_selected_only(self):
+        self.cfg["sync_dir"]=str(Path(self.cfg.dir)/"disk 2"/"GDrive")
+        self.cfg["exclude"]=["Archiv"]
+        e=core.Engine(self.cfg,self.g.auth,graph=self.g)
+        self.addCleanup(e.db.close)
+        self.g.api=Mock(return_value={"startPageToken":"s"})
+        self.g.files=Mock(return_value=[row("Archiv","dir",mime=FOLDER),
+            row('Malý "Princ" ...',"skip","dir"),row("škola","dir2",mime=FOLDER),
+            row("úkol.txt","normal","dir2"),row("Ahoj...","bad","dir2")])
+        self.g.download=Mock(side_effect=lambda i,p,*a:Path(p).write_bytes(b"abc"))
+        self.g.delete=Mock()
+        self.assertEqual(e.sync_once()["down"],1)
+        self.assertFalse((self.cfg.root/"Archiv").exists())
+        self.assertTrue((self.cfg.root/"škola"/"úkol.txt").exists())
+        self.assertEqual(self.g.skipped_names,["škola/Ahoj..."])
+        self.g.delete.assert_not_called()

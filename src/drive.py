@@ -3,7 +3,7 @@ import os
 import hashlib
 from pathlib import Path
 import requests
-from odcore import GraphError, NetError, AuthError, ResyncRequired, bad_name, ignored
+from odcore import GraphError, NetError, AuthError, ResyncRequired, bad_name, ignored, excluded_path
 
 API = "https://www.googleapis.com/drive/v3/"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -28,6 +28,8 @@ class GoogleDrive:
         self.cfg,self.auth=cfg,auth
         self.snapshot=False
         self.hashes={}
+        self.skipped_ids=set()
+        self.skipped_names=[]
 
     def request(self,method,path,**kw):
         url = path if path.startswith("https://") else API+path
@@ -121,15 +123,37 @@ class GoogleDrive:
         for f in items:
             if f.get("parents"):
                 children.setdefault(f["parents"][0],[]).append(f)
-        stack=[(self.root,Path(self.cfg.root))]
+        self.skipped_ids.clear()
+        self.skipped_names.clear()
+        def skip_tree(item_id):
+            pending = [item_id]
+            while pending:
+                current = pending.pop()
+                if current not in self.skipped_ids:
+                    self.skipped_ids.add(current)
+                    pending.extend(child["id"] for child in children.get(current, ()))
+
+        root = Path(self.cfg.root)
+        stack=[(self.root,root)]
         out=[]
         while stack:
             parent,path=stack.pop()
             names=set()
             for f in children.get(parent,[]):
                 name=f["name"]
-                if not name or name in (".","..") or bad_name(name) or ignored(name) or any(ord(c)<32 for c in name):
-                    raise GraphError(409,"Neplatný název pro místní disk: "+repr(name))
+                if f["mimeType"] != FOLDER and f["mimeType"].startswith("application/vnd.google-apps."):
+                    skip_tree(f["id"])
+                    continue
+                if not name or name in (".","..") or "/" in name or '\\' in name or name[1:2] == ":":
+                    raise GraphError(409,"Nebezpečná cesta na Disku: "+repr(name))
+                rel="/".join((*path.relative_to(root).parts, name))
+                if excluded_path(self.cfg, rel) or ignored(name):
+                    skip_tree(f["id"])
+                    continue
+                if bad_name(name) or any(ord(c)<32 for c in name) or (os.name != "nt" and len(os.fsencode(name))>255):
+                    self.skipped_names.append(ascii(rel) if any(ord(c)<32 for c in name) else rel)
+                    skip_tree(f["id"])
+                    continue
                 if name.casefold() in names:
                     raise GraphError(409,"Duplicitní název na Disku, přejmenuj jednu z položek: "+name)
                 names.add(name.casefold())
@@ -138,8 +162,6 @@ class GoogleDrive:
                     raise GraphError(409,"Symbolický odkaz v cestě: "+str(dst))
                 if f["mimeType"]==FOLDER:
                     stack.append((f["id"],dst))
-                elif f["mimeType"].startswith("application/vnd.google-apps."):
-                    continue
                 out.append(convert(f))
                 self.hashes[f["id"]]=f.get("sha1Checksum")
         return out

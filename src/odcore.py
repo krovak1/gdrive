@@ -56,7 +56,7 @@ DEFAULT_CLIENT_ID='1004530709758-f8svngql7jrnaf13m736055ehg0ib74h.apps.googleuse
 IGNORE = ("~$*", ".~lock.*", "*.odtmp", "*.part", "*.crdownload", ".DS_Store",
           "Thumbs.db", "desktop.ini", "*.tmp")
 BAD_CHARS = set('"*:<>?/\\|')
-LABELS = {"down": "Staženo", "up": "Nahráno", "del": "Smazáno", "move": "Přesunuto",
+LABELS = {"skip": "Přeskočeno", "down": "Staženo", "up": "Nahráno", "del": "Smazáno", "move": "Přesunuto",
           "conflict": "Konflikt", "error": "Chyba"}
 LEVELS = {"error": logging.ERROR, "conflict": logging.WARNING}
 
@@ -388,6 +388,15 @@ def parse_ts(s):
         return None
 
 
+def excluded_path(cfg, rel):
+    path = rel.lower()
+    for entry in cfg["exclude"]:
+        prefix = entry.strip("/").lower()
+        if prefix and (path == prefix or path.startswith(prefix + "/")):
+            return True
+    return False
+
+
 def ignored(name):
     return any(fnmatch.fnmatch(name, p) for p in IGNORE)
 
@@ -591,6 +600,8 @@ class Engine:
         self.items, self.base, self.root_id = {}, {}, None
         self.active = set()
         self.warned = set()
+        self.protected = set()
+        self.protected_paths = set()
         self.stats = {}
 
     # --- databáze
@@ -642,12 +653,41 @@ class Engine:
         return None
 
     def excluded(self, rel):
-        r = rel.lower()
-        for e in self.cfg["exclude"]:
-            e = e.strip("/").lower()
-            if e and (r == e or r.startswith(e + "/")):
-                return True
-        return False
+        return excluded_path(self.cfg, rel) or rel.casefold() in self.protected_paths
+
+    def _protect_skipped(self, seen_remote):
+        # A filtered subtree is not evidence that the remote items were deleted.
+        if self.g.snapshot:
+            protected = self.g.skipped_ids.intersection(self.items)
+            protected.update(i for i, path in self.base.items() if path and excluded_path(self.cfg, path))
+            protected.difference_update(seen_remote)
+            # Keep previously tracked children even when the listing no longer
+            # contains them (for example after losing access to a folder).
+            children = defaultdict(list)
+            for item_id, item in self.items.items():
+                children[item["parent_id"]].append(item_id)
+            pending = list(protected)
+            while pending:
+                for child in children.get(pending.pop(), ()):
+                    if child not in protected and child not in seen_remote:
+                        protected.add(child)
+                        pending.append(child)
+            # Preserve old ancestors too, so recursive deletes cannot reach a skipped item.
+            for i in list(protected):
+                while i in self.items:
+                    i = self.items[i]["parent_id"]
+                    if i not in self.items or i in protected or i in seen_remote:
+                        break
+                    protected.add(i)
+            self.protected = protected
+            self.setmeta("protected_ids", json.dumps(sorted(protected)))
+            for path in self.g.skipped_names:
+                if path not in self.warned:
+                    self.warned.add(path)
+                    self._hist("skip", path, 0, "Název nelze bezpečně uložit. Položka zůstala na Disku Google.")
+        else:
+            self.protected = set(json.loads(self.getmeta("protected_ids") or "[]"))
+        self.protected_paths = {self.base[i].casefold() for i in self.protected if self.base.get(i)}
 
     def _active(self, path, on):
         with self._plock:
@@ -768,6 +808,8 @@ class Engine:
             row.update(parent_id=d["parentReference"]["id"], name=d["name"],
                        is_dir=1 if "folder" in d else 0, size=d.get("size", 0))
             self.items[i] = row
+        self._protect_skipped(seen)
+        seen.update(self.protected)
         if self.g.snapshot:
             full = True
         if full:
@@ -856,6 +898,8 @@ class Engine:
             stack += [(c, False) for c in children.get(i, [])]
         root = self.cfg.root
         for i in order:
+            if i in self.protected:
+                continue
             r, path = self.items.get(i), self.base.get(i)
             if r is None:
                 continue
@@ -1004,6 +1048,8 @@ class Engine:
                 raise NetError("Nelze číst místní složku, synchronizace pozastavena.") from exc
             for e in entries:
                 r = f"{rel}/{e.name}" if rel else e.name
+                if self.excluded(r):
+                    continue
                 if e.is_symlink():
                     raise NetError("Symbolický odkaz v synchronizované složce: " + r)
                 if ignored(e.name):
@@ -1012,8 +1058,6 @@ class Engine:
                     if r not in self.warned:
                         self.warned.add(r)
                         self._hist("error", r, 0, "Název není na Disku Google povolen, přeskočeno")
-                    continue
-                if self.excluded(r):
                     continue
                 try:
                     if e.is_dir(follow_symlinks=False):
